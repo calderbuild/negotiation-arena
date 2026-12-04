@@ -6,11 +6,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "npm run test:streams && npm run build && node --test tests/auth-flow.test.mjs",
+    "test:streams": "out=$(mktemp -d) && tsc tests/chat-stream.test.ts --target es2022 --module commonjs --moduleResolution node --skipLibCheck --esModuleInterop --outDir \"$out\" && node --test \"$out/tests/chat-stream.test.js\""
   },
   "dependencies": {
     "@microsoft/fetch-event-source": "^2.0.1",
-    "next": "16.1.6",
+    "@vercel/functions": "3.12.1",
+    "next": "16.4.6",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-markdown": "^10.1.0",
@@ -23,7 +26,7 @@
     "@types/react-dom": "^19",
     "@types/uuid": "^10.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.1.6",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

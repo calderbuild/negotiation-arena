@@ -57,8 +57,7 @@ export async function chatCompletionMultiTurn(
     });
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`LLM API error ${res.status}: ${text}`);
+      throw new Error(`LLM API error ${res.status}`);
     }
 
     return await readChatText(res, "LLM");

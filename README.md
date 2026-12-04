@@ -42,7 +42,7 @@ SecondMe OAuth 登录 → 设定议题和双方立场 → 三轮自动谈判 →
 
 ### 前置条件
 
-- Node.js 18+
+- Node.js 22 或更高版本
 - SecondMe 开发者账号 ([develop.second.me](https://develop.second.me/))
 - LLM API Key (DeepSeek 或兼容 OpenAI 接口的服务)
 
@@ -50,7 +50,7 @@ SecondMe OAuth 登录 → 设定议题和双方立场 → 三轮自动谈判 →
 
 ```bash
 cd negotiation-table
-npm install
+npm ci
 ```
 
 ### 配置环境变量
@@ -76,6 +76,8 @@ npm run dev
 ```
 
 访问 http://localhost:3000
+
+运行 `npm test` 可复验流式响应、生产构建和登录后的谈判流程。测试使用本地模拟的 SecondMe 和模型响应。
 
 ## 项目结构
 
@@ -114,7 +116,9 @@ src/
 
 ### Serverless 适配
 
-Vercel serverless 函数不共享内存。创建谈判时，session 配置通过 `sessionStorage` 持久化到客户端，stream 请求以 POST body 携带配置，服务端通过 `restoreSession()` 重建。
+Vercel 函数之间不共享内存。浏览器在 `sessionStorage` 保存服务端签发的加密谈判凭据。服务端校验登录身份、谈判归属和有效期后恢复谈判，并为已完成的对话签发报告凭据。升级前的登录会话和谈判需要重新创建。
+
+SecondMe 访问令牌加密保存在 Vercel Runtime Cache，最长两小时。浏览器的 HttpOnly Cookie 只保存随机会话编号。登出会删除服务端记录；缓存提前清退时，重新登录即可继续使用。
 
 ### SSE 事件协议
 

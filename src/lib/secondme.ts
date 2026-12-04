@@ -2,7 +2,7 @@ import { readChatText, readStreamLines } from "./chat-stream";
 import { SecondMeInstance } from "./types";
 
 const PUBLIC_API_BASE = "https://app.secondme.io";
-const SECONDME_OAUTH_BASE = "https://app.mindos.com/gate/lab";
+const SECONDME_OAUTH_BASE = "https://api.mindverse.com/gate/lab";
 const CALL_TIMEOUT_MS = 15_000;
 const MAX_TOKENS = 800;
 
@@ -66,8 +66,7 @@ export async function chatWithInstance(
     );
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`Second Me API error ${res.status}: ${text}`);
+      throw new Error(`Second Me API error ${res.status}`);
     }
 
     return await readChatText(res, "Second Me");
@@ -112,8 +111,7 @@ export async function chatWithSecondMeOAuth(
     );
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`SecondMe Chat API error ${res.status}: ${text}`);
+      throw new Error(`SecondMe Chat API error ${res.status}`);
     }
 
     return await consumeSecondMeChatStream(res);
@@ -203,8 +201,7 @@ export async function actWithSecondMe(
     );
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`SecondMe Act API error ${res.status}: ${text}`);
+      throw new Error(`SecondMe Act API error ${res.status}`);
     }
 
     // Reuse the same SSE consumer -- Act API uses same delta format

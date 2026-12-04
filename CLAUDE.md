@@ -34,7 +34,7 @@ Copy `.env.example` to `.env.local`:
 
 ```
 Homepage (/) -> OAuth login -> /negotiate/new (setup form)
-  -> POST /api/negotiate            (create session, return config)
+  -> POST /api/negotiate            (create session, return owned ticket)
   -> POST /api/negotiate/{id}/stream (SSE: 3 rounds of messages, then done)
      -> runNegotiation()            (A via SecondMe Chat API, B via DeepSeek LLM)
   -> POST /api/negotiate/summary    (separate request after stream completes)
@@ -46,16 +46,16 @@ Summary generation is a separate request from the SSE stream. This avoids Vercel
 
 ### Key Modules (src/lib/)
 
-- **auth.ts** -- SecondMe OAuth2 flow. Login URL generation, code exchange, user info fetch, cookie-based session (base64 JSON, httpOnly, 2h TTL). CSRF via state cookie. SecondMe base URL: `https://app.mindos.com/gate/lab`.
+- **auth.ts** -- SecondMe OAuth2 flow. The callback validates OAuth state. An HttpOnly cookie carries a random ID. Vercel Runtime Cache holds the encrypted provider session for up to two hours. Cache eviction requires login again. SecondMe gateway is `https://api.mindverse.com/gate/lab`.
 - **negotiation.ts** -- Core engine. `runNegotiation()` orchestrates the 3-round loop with round-aware system prompts. `restoreSession()` handles serverless cross-instance recovery. `generateSummary()` produces structured JSON. In-memory session store uses `globalThis` to survive Turbopack module re-evaluations.
 - **secondme.ts** -- SecondMe API client. `chatWithSecondMeOAuth()` for authenticated chat (SSE), `actWithSecondMe()` for structured output, `chatWithInstance()` for public API.
 - **llm.ts** -- OpenAI-compatible LLM client for Agent B and summary generation.
-- **api.ts** -- Frontend client. Persists session config in `sessionStorage` for serverless recovery, streams via `@microsoft/fetch-event-source`. `fetchNegotiationSummary()` handles the separate summary request.
+- **api.ts** -- Frontend client. Persists the opaque negotiation ticket in `sessionStorage` for serverless recovery, streams via `@microsoft/fetch-event-source`. `fetchNegotiationSummary()` handles the separate summary request.
 - **types.ts** -- Shared interfaces: `NegotiationSession`, `NegotiationMessage`, `NegotiationSummary`.
 
 ### Serverless Recovery
 
-Vercel serverless functions don't share memory across instances. Session config is persisted client-side in `sessionStorage` and sent as POST body to the stream endpoint, which calls `restoreSession()` to reconstruct if not in memory.
+Vercel serverless functions don't share memory across instances. The stream endpoint verifies the encrypted negotiation ticket against the logged-in user and room ID to recover its configuration. The summary endpoint accepts a separate ticket containing the completed transcript.
 
 ### SSE Protocol
 
@@ -77,8 +77,8 @@ Client uses `@microsoft/fetch-event-source` with retry prevention: `onclose` thr
 - `GET /api/auth/logout` -- Clear session
 - `GET /api/auth/me` -- Current user info (JSON)
 - `GET /api/instances` -- Proxy for SecondMe instance list
-- `POST /api/negotiate` -- Create session (returns ID + config for client-side persistence)
-- `POST /api/negotiate/[id]/stream` -- SSE negotiation stream (accepts session config in body for serverless recovery)
+- `POST /api/negotiate` -- Create session (returns ID and owner-bound ticket)
+- `POST /api/negotiate/[id]/stream` -- SSE negotiation stream (verifies the negotiation ticket for serverless recovery)
 - `POST /api/negotiate/summary` -- Generate consensus analysis (separate from stream to avoid 60s timeout)
 
 ## Coding Conventions

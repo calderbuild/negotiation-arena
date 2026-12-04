@@ -64,7 +64,6 @@ export interface NegotiationSession {
   summary: NegotiationSummary | null;
   error: string | null;
   created_at: number;
-  accessToken?: string;
   red_line_a?: string;
   red_line_b?: string;
 }
@@ -74,7 +73,7 @@ export type SSEEvent =
   | { event: "status"; data: { phase: "thinking" | "responding"; speaker: "A" | "B"; round: number } }
   | { event: "message"; data: NegotiationMessage }
   | { event: "summary"; data: NegotiationSummary }
-  | { event: "done"; data: { session_id: string } }
+  | { event: "done"; data: { session_id: string; summary_ticket: string } }
   | { event: "error"; data: { error: string } };
 
 // Request body for creating a negotiation
@@ -86,7 +85,8 @@ export interface CreateNegotiationRequest {
   instance_b_id: string;
   instance_b_name: string;
   position_b: string;
-  accessToken?: string;
   red_line_a?: string;
   red_line_b?: string;
 }
+
+export type NegotiationConfig = CreateNegotiationRequest & { id: string; created_at: number };

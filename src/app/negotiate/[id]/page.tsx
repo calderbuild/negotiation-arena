@@ -22,7 +22,6 @@ export default function NegotiationRoomPage() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [error, setError] = useState("");
   const startedRef = useRef(false);
-  const messagesRef = useRef<NegotiationMessage[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [lastAnimatedIdx, setLastAnimatedIdx] = useState(-1);
 
@@ -47,7 +46,6 @@ export default function NegotiationRoomPage() {
       },
       onMessage(msg) {
         setThinking(null);
-        messagesRef.current = [...messagesRef.current, msg];
         setMessages((prev) => {
           setLastAnimatedIdx(prev.length);
           return [...prev, msg];
@@ -57,14 +55,14 @@ export default function NegotiationRoomPage() {
         setThinking(null);
         setSummary(s);
       },
-      onDone() {
+      onDone(summaryTicket) {
         setThinking(null);
         setDone(true);
         // Fetch summary via separate request (avoids Vercel 60s timeout)
         setSummaryLoading(true);
-        fetchNegotiationSummary(id, messagesRef.current)
+        fetchNegotiationSummary(id, summaryTicket)
           .then((s) => setSummary(s))
-          .catch((err) => console.warn("Summary fetch failed:", err))
+          .catch(() => setError("谈判报告生成失败，请重新打开谈判"))
           .finally(() => setSummaryLoading(false));
       },
       onError(err) {

@@ -1,20 +1,26 @@
+import { getCache } from "@vercel/functions";
+import { randomBytes } from "node:crypto";
+import { openState, sealState, sessionIndex } from "./protected-state";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-const SECONDME_BASE = "https://app.mindos.com/gate/lab";
-const SECONDME_OAUTH_URL = "https://go.second.me/oauth/";
+const SECONDME_BASE = "https://api.mindverse.com/gate/lab";
+const SECONDME_OAUTH_URL = "https://go.second-me.cn/oauth/";
 const COOKIE_NAME = "secondme_session";
+const sessionCache = getCache({
+  namespace: `negotiation-arena:${process.env.VERCEL_ENV ?? "local"}:sessions:v1`,
+  // The index is already a 256-bit HMAC. Preserve all its bits in the cache key.
+  keyHashFunction: key => key,
+});
 
 export interface SecondMeUser {
   userId: string;
   name: string;
   avatar: string;
-  bio: string;
 }
 
 export interface SessionData {
   accessToken: string;
-  refreshToken: string;
   user: SecondMeUser;
   expiresAt: number;
 }
@@ -64,15 +70,14 @@ export async function exchangeCode(
   });
 
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Token exchange failed (${res.status}): ${text}`);
+    throw new Error(`Token exchange failed (${res.status})`);
   }
 
   const json = await res.json();
 
   // SecondMe returns HTTP 200 even for errors, with error in the `code` field
   if (json.code && json.code !== 0) {
-    throw new Error(`Token exchange error (${json.code}): ${json.message ?? JSON.stringify(json)}`);
+    throw new Error(`Token exchange error (${json.code})`);
   }
 
   return json.data ?? json;
@@ -88,22 +93,26 @@ export async function fetchUserInfo(accessToken: string): Promise<SecondMeUser> 
   });
 
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Failed to fetch user info (${res.status}): ${text}`);
+    throw new Error(`Failed to fetch user info (${res.status})`);
   }
 
   const json = await res.json();
 
   if (json.code && json.code !== 0) {
-    throw new Error(`User info error (${json.code}): ${json.message ?? JSON.stringify(json)}`);
+    throw new Error(`User info error (${json.code})`);
   }
 
   const data = json.data ?? json;
+  const id = data.userId ?? data.user_id ?? data.id;
+  if ((typeof id !== "string" && typeof id !== "number") || !String(id).trim() || String(id).length > 128) {
+    throw new Error("SecondMe user ID missing or invalid");
+  }
+  const name = data.name ?? data.username;
+  const avatar = data.avatar ?? data.avatarUrl;
   return {
-    userId: data.user_id ?? data.id ?? "",
-    name: data.name ?? data.username ?? "User",
-    avatar: data.avatarUrl ?? data.avatar ?? "",
-    bio: data.bio ?? data.description ?? "",
+    userId: String(id),
+    name: typeof name === "string" ? name.slice(0, 80) : "User",
+    avatar: typeof avatar === "string" && avatar.length <= 384 ? avatar : "",
   };
 }
 
@@ -112,32 +121,34 @@ export async function fetchUserInfo(accessToken: string): Promise<SecondMeUser> 
  */
 export async function getSession(): Promise<SessionData | null> {
   const store = await cookies();
-  const raw = store.get(COOKIE_NAME)?.value;
-  if (!raw) return null;
-
-  try {
-    const data: SessionData = JSON.parse(
-      Buffer.from(raw, "base64").toString("utf-8"),
-    );
-    if (data.expiresAt < Date.now()) return null;
-    return data;
-  } catch {
-    return null;
-  }
+  const index = sessionIndex(store.get(COOKIE_NAME)?.value);
+  if (!index) return null;
+  const stored = await sessionCache.get(index).catch(() => null);
+  const session = openState("login", stored);
+  return session?.index === index ? session : null;
 }
 
 /**
- * Write session data into an httpOnly cookie on the response.
+ * Store the provider token server-side and give the browser a random session ID.
  */
 export async function setSession(data: SessionData): Promise<void> {
   const store = await cookies();
-  const encoded = Buffer.from(JSON.stringify(data)).toString("base64");
-  store.set(COOKIE_NAME, encoded, {
+  if (!data.user.userId || typeof data.accessToken !== "string" || !data.accessToken ||
+      !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now()) {
+    throw new Error("Invalid SecondMe session");
+  }
+  const id = randomBytes(32).toString("base64url");
+  const index = sessionIndex(id)!;
+  const ttl = Math.min(7200, Math.ceil((data.expiresAt - Date.now()) / 1000));
+  const encoded = sealState("login", { ...data, index });
+  await sessionCache.set(index, encoded, { ttl, name: "negotiation-session" });
+  if (await sessionCache.get(index) !== encoded) throw new Error("Session storage unavailable");
+  store.set(COOKIE_NAME, id, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 7200, // 2 hours, matching token lifetime
+    maxAge: ttl,
   });
 }
 
@@ -146,6 +157,13 @@ export async function setSession(data: SessionData): Promise<void> {
  */
 export async function clearSession(): Promise<void> {
   const store = await cookies();
+  const index = sessionIndex(store.get(COOKIE_NAME)?.value);
+  if (index) {
+    // A missing cache read can also mean an outage. Confirm an inert replacement first.
+    await sessionCache.set(index, "revoked", { ttl: 7200, name: "negotiation-session" });
+    if (await sessionCache.get(index) !== "revoked") throw new Error("Session revocation unavailable");
+    await sessionCache.delete(index);
+  }
   store.delete(COOKIE_NAME);
 }
 

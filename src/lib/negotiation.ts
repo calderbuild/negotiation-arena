@@ -5,6 +5,7 @@ import {
   CreateNegotiationRequest,
   NegotiationMessage,
   NegotiationSession,
+  NegotiationConfig,
   NegotiationSummary,
 } from "./types";
 
@@ -23,65 +24,29 @@ if (!globalSessions.__negotiationSessions) {
 }
 const sessions = globalSessions.__negotiationSessions;
 
-export function getSession(id: string): NegotiationSession | undefined {
-  return sessions.get(id);
+export function createNegotiationConfig(req: CreateNegotiationRequest): NegotiationConfig {
+  return {
+    id: uuidv4(),
+    created_at: Date.now(),
+    topic: req.topic.slice(0, MAX_TOPIC_LENGTH),
+    instance_a_id: req.instance_a_id,
+    instance_a_name: (req.instance_a_name || req.instance_a_id).slice(0, 128),
+    position_a: req.position_a.slice(0, MAX_POSITION_LENGTH),
+    instance_b_id: req.instance_b_id,
+    instance_b_name: (req.instance_b_name || req.instance_b_id).slice(0, 128),
+    position_b: req.position_b.slice(0, MAX_POSITION_LENGTH),
+    red_line_a: req.red_line_a?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
+    red_line_b: req.red_line_b?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
+  };
 }
 
-/**
- * Restore a session from serialized config (for serverless cross-instance recovery).
- * Only creates if not already in memory.
- */
-export function restoreSession(config: CreateNegotiationRequest & { id: string; created_at: number }): NegotiationSession {
+export function restoreSession(config: NegotiationConfig): NegotiationSession {
   const existing = sessions.get(config.id);
   if (existing) return existing;
 
   const session: NegotiationSession = {
-    id: config.id,
-    topic: config.topic.slice(0, MAX_TOPIC_LENGTH),
-    status: "pending",
-    instance_a_id: config.instance_a_id,
-    instance_a_name: config.instance_a_name,
-    position_a: config.position_a.slice(0, MAX_POSITION_LENGTH),
-    instance_b_id: config.instance_b_id,
-    instance_b_name: config.instance_b_name,
-    position_b: config.position_b.slice(0, MAX_POSITION_LENGTH),
-    messages: [],
-    summary: null,
-    error: null,
-    created_at: config.created_at,
-    accessToken: config.accessToken,
-    red_line_a: config.red_line_a?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
-    red_line_b: config.red_line_b?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
+    ...config, status: "pending", messages: [], summary: null, error: null,
   };
-
-  sessions.set(session.id, session);
-  return session;
-}
-
-export function createSession(req: CreateNegotiationRequest): NegotiationSession {
-  const topic = req.topic.slice(0, MAX_TOPIC_LENGTH);
-  const positionA = req.position_a.slice(0, MAX_POSITION_LENGTH);
-  const positionB = req.position_b.slice(0, MAX_POSITION_LENGTH);
-
-  const session: NegotiationSession = {
-    id: uuidv4(),
-    topic,
-    status: "pending",
-    instance_a_id: req.instance_a_id,
-    instance_a_name: req.instance_a_name,
-    position_a: positionA,
-    instance_b_id: req.instance_b_id,
-    instance_b_name: req.instance_b_name,
-    position_b: positionB,
-    messages: [],
-    summary: null,
-    error: null,
-    created_at: Date.now(),
-    accessToken: req.accessToken,
-    red_line_a: req.red_line_a?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
-    red_line_b: req.red_line_b?.trim().slice(0, MAX_RED_LINE_LENGTH) || undefined,
-  };
-
   sessions.set(session.id, session);
   return session;
 }
@@ -90,21 +55,16 @@ export function createSession(req: CreateNegotiationRequest): NegotiationSession
  * Run the full negotiation. Calls onEvent for each SSE event to push to the client.
  */
 export async function runNegotiation(
-  sessionId: string,
+  session: NegotiationSession,
+  accessToken: string,
   onEvent: (event: string, data: unknown) => void,
 ): Promise<void> {
-  const session = sessions.get(sessionId);
-  if (!session) {
-    onEvent("error", { error: "Session not found" });
-    return;
-  }
-
   if (session.status === "completed") {
     // Replay completed session
     onEvent("session_info", { topic: session.topic });
     for (const msg of session.messages) onEvent("message", msg);
     if (session.summary) onEvent("summary", session.summary);
-    onEvent("done", { session_id: sessionId });
+    onEvent("done", { session_id: session.id });
     return;
   }
 
@@ -119,7 +79,6 @@ export async function runNegotiation(
   // Multi-turn history: accumulated user/assistant pairs per agent
   const historyA: ChatMessage[] = [];
   const historyB: ChatMessage[] = [];
-  let lastResponseA = "";
   let lastResponseB = "";
 
   try {
@@ -134,23 +93,14 @@ export async function runNegotiation(
         ? `请就以下议题发表你的初始立场和提案：${session.topic}`
         : `对方回应：${lastResponseB}\n\n这是第 ${round} 轮（共 ${TOTAL_ROUNDS} 轮）。请回应并调整你的提案。`;
 
-      if (session.accessToken) {
-        // Use SecondMe Chat API -- new session per round so systemPrompt takes effect
-        const combinedMessage = historyA.length > 0
-          ? `[之前的对话摘要]\n${historyA.map((m) => `${m.role === "user" ? "指示" : "我的回复"}: ${m.content}`).join("\n")}\n\n[本轮指示]\n${userMsgA}`
-          : userMsgA;
-        lastResponseA = await callSecondMeWithFallback(
-          session.accessToken, combinedMessage, sysA,
-          [{ role: "system", content: sysA }, ...historyA, { role: "user", content: userMsgA }],
-        );
-      } else {
-        const messagesA: ChatMessage[] = [
-          { role: "system", content: sysA },
-          ...historyA,
-          { role: "user", content: userMsgA },
-        ];
-        lastResponseA = await callWithRetryMultiTurn(messagesA);
-      }
+      const combinedMessage = historyA.length > 0
+        ? `[之前的对话摘要]\n${historyA.map((m) => `${m.role === "user" ? "指示" : "我的回复"}: ${m.content}`).join("\n")}\n\n[本轮指示]\n${userMsgA}`
+        : userMsgA;
+      const lastResponseA = await callSecondMeWithFallback(
+        accessToken, combinedMessage, sysA,
+        [{ role: "system", content: sysA }, ...historyA, { role: "user", content: userMsgA }],
+      );
+
       historyA.push({ role: "user", content: userMsgA });
       historyA.push({ role: "assistant", content: lastResponseA });
 
@@ -195,7 +145,7 @@ export async function runNegotiation(
     // Messages complete -- send done immediately to avoid Vercel 60s timeout.
     // Summary is generated via a separate POST /api/negotiate/summary request.
     session.status = "completed";
-    onEvent("done", { session_id: sessionId });
+    onEvent("done", { session_id: session.id });
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : "Unknown error";
     session.status = "failed";
@@ -231,8 +181,8 @@ async function callSecondMeWithFallback(
   try {
     const result = await chatWithSecondMeOAuth(accessToken, message, systemPrompt);
     return result.text;
-  } catch (err) {
-    console.warn("SecondMe Chat API failed, falling back to LLM:", err);
+  } catch {
+    console.warn("SecondMe chat unavailable, using the configured fallback");
     return callWithRetryMultiTurn(fallbackMessages);
   }
 }
@@ -379,8 +329,8 @@ ${transcript}
     try {
       const raw = await actWithSecondMe(accessToken, analysisMessage, jsonStructure);
       return parseSummaryJSON(raw);
-    } catch (err) {
-      console.warn("Act API failed for summary, falling back to LLM:", err);
+    } catch {
+      console.warn("SecondMe summary unavailable, using the configured fallback");
     }
   }
 

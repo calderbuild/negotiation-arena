@@ -17,7 +17,7 @@ export async function createNegotiation(
   // Persist session config for serverless cross-instance recovery
   if (data.session_config) {
     try {
-      sessionStorage.setItem(`negotiation_${data.session_id}`, JSON.stringify(data.session_config));
+      sessionStorage.setItem(`negotiation_${data.session_id}`, data.session_config);
     } catch {
       // sessionStorage unavailable
     }
@@ -30,7 +30,7 @@ export interface NegotiationCallbacks {
   onStatus: (data: { phase: string; speaker: "A" | "B"; round: number }) => void;
   onMessage: (msg: NegotiationMessage) => void;
   onSummary: (summary: NegotiationSummary) => void;
-  onDone: () => void;
+  onDone: (summaryTicket: string) => void;
   onError: (error: string) => void;
 }
 
@@ -38,13 +38,20 @@ export async function streamNegotiation(
   sessionId: string,
   callbacks: NegotiationCallbacks,
 ): Promise<void> {
-  // Recover session config from sessionStorage for serverless cross-instance recovery
-  let body: string | undefined;
+  let ticket: string | null = null;
+  const storageKey = `negotiation_${sessionId}`;
   try {
-    const config = sessionStorage.getItem(`negotiation_${sessionId}`);
-    if (config) body = config;
+    ticket = sessionStorage.getItem(storageKey);
+    if (ticket && !/^[\w-]+$/.test(ticket)) {
+      sessionStorage.removeItem(storageKey);
+      ticket = null;
+    }
   } catch {
     // sessionStorage unavailable
+  }
+  if (!ticket) {
+    callbacks.onError("此谈判已失效，请返回首页重新创建");
+    return;
   }
 
   let finished = false;
@@ -52,8 +59,14 @@ export async function streamNegotiation(
   try {
     await fetchEventSource(`/api/negotiate/${sessionId}/stream`, {
       method: "POST",
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket }),
+      async onopen(response) {
+        if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || "无法连接谈判");
+        }
+      },
       openWhenHidden: true,
       onmessage(ev) {
         const data = JSON.parse(ev.data);
@@ -72,9 +85,10 @@ export async function streamNegotiation(
             break;
           case "done":
             finished = true;
-            callbacks.onDone();
+            callbacks.onDone(data.summary_ticket);
             break;
           case "error":
+            finished = true;
             callbacks.onError(data.error);
             break;
         }
@@ -83,18 +97,13 @@ export async function streamNegotiation(
         // Server closed the connection -- throw to prevent retry
         throw new Error("stream closed");
       },
-      onerror(err) {
-        if (!finished) {
-          callbacks.onError(err?.message || "Connection lost");
-        }
-        throw err; // Stop retrying
-      },
+      onerror(err) { throw err; },
     });
-  } catch {
+  } catch (err) {
     // Expected: onclose/onerror throw to stop fetch-event-source from retrying.
     // Only surface unexpected errors that happened before the stream finished.
     if (!finished) {
-      callbacks.onError("Connection lost");
+      callbacks.onError(err instanceof Error ? err.message : "连接中断");
     }
   }
 }
@@ -108,25 +117,12 @@ export interface SecondMeInstanceInfo {
 
 export async function fetchNegotiationSummary(
   sessionId: string,
-  messages: NegotiationMessage[],
+  ticket: string,
 ): Promise<NegotiationSummary> {
-  let topic = "", position_a = "", position_b = "";
-  let red_line_a = "", red_line_b = "";
-  try {
-    const config = JSON.parse(sessionStorage.getItem(`negotiation_${sessionId}`) || "{}");
-    topic = config.topic || "";
-    position_a = config.position_a || "";
-    position_b = config.position_b || "";
-    red_line_a = config.red_line_a || "";
-    red_line_b = config.red_line_b || "";
-  } catch {
-    // sessionStorage unavailable
-  }
-
   const res = await fetch("/api/negotiate/summary", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ topic, position_a, position_b, messages, red_line_a, red_line_b }),
+    body: JSON.stringify({ id: sessionId, ticket }),
   });
 
   if (!res.ok) {
