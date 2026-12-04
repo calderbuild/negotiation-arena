@@ -1,3 +1,5 @@
+import { readChatText } from "./chat-stream";
+
 const CALL_TIMEOUT_MS = 30_000;
 const MAX_TOKENS = 1200;
 
@@ -59,49 +61,8 @@ export async function chatCompletionMultiTurn(
       throw new Error(`LLM API error ${res.status}: ${text}`);
     }
 
-    return await consumeSSEStream(res);
+    return await readChatText(res, "LLM");
   } finally {
     clearTimeout(timeout);
   }
-}
-
-async function consumeSSEStream(res: Response): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let result = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const data = line.slice(6).trim();
-      if (data === "[DONE]") continue;
-
-      try {
-        const parsed = JSON.parse(data);
-        const delta = parsed?.choices?.[0]?.delta?.content;
-        if (delta) {
-          result += delta;
-        }
-      } catch {
-        // Skip malformed chunks
-      }
-    }
-  }
-
-  if (!result) {
-    throw new Error("Empty response from LLM");
-  }
-
-  return result;
 }

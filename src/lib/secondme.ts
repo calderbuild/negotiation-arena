@@ -1,3 +1,4 @@
+import { readChatText, readStreamLines } from "./chat-stream";
 import { SecondMeInstance } from "./types";
 
 const PUBLIC_API_BASE = "https://app.secondme.io";
@@ -69,55 +70,10 @@ export async function chatWithInstance(
       throw new Error(`Second Me API error ${res.status}: ${text}`);
     }
 
-    return await consumeSSEStream(res);
+    return await readChatText(res, "Second Me");
   } finally {
     clearTimeout(timeout);
   }
-}
-
-/**
- * Read an OpenAI-compatible SSE stream and buffer the complete response text.
- */
-async function consumeSSEStream(res: Response): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let result = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-
-    // Process complete SSE lines
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? ""; // Keep incomplete line in buffer
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const data = line.slice(6).trim();
-      if (data === "[DONE]") continue;
-
-      try {
-        const parsed = JSON.parse(data);
-        const delta = parsed?.choices?.[0]?.delta?.content;
-        if (delta) {
-          result += delta;
-        }
-      } catch {
-        // Skip malformed JSON chunks
-      }
-    }
-  }
-
-  if (!result) {
-    throw new Error("Empty response from Second Me");
-  }
-
-  return result;
 }
 
 export interface SecondMeChatResult {
@@ -171,58 +127,46 @@ export async function chatWithSecondMeOAuth(
  * Handles both `event:session` (sessionId) and `data:{choices}` (content deltas).
  */
 async function consumeSecondMeChatStream(res: Response): Promise<SecondMeChatResult> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
-
-  const decoder = new TextDecoder();
-  let buffer = "";
   let result = "";
   let sessionId = "";
+  let currentEvent = "";
+  for await (const line of readStreamLines(res)) {
+    if (line === "" || line === "\r") {
+      currentEvent = "";
+      continue;
+    }
+    // Track event type
+    if (line.startsWith("event:")) {
+      currentEvent = line.slice(6).trim();
+      continue;
+    }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).trim();
+    if (data === "[DONE]") continue;
 
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    let currentEvent = "";
-    for (const line of lines) {
-      // Track event type
-      if (line.startsWith("event:")) {
-        currentEvent = line.slice(6).trim();
-        continue;
-      }
-
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") continue;
-
-      // Session event: extract sessionId
-      if (currentEvent === "session") {
-        try {
-          const parsed = JSON.parse(data);
-          if (parsed.sessionId) sessionId = parsed.sessionId;
-        } catch {
-          // Not JSON, might be raw sessionId
-          if (data && data !== "[DONE]") sessionId = data;
-        }
-        currentEvent = "";
-        continue;
-      }
-
-      // Content delta
+    // Session event: extract sessionId
+    if (currentEvent === "session") {
       try {
         const parsed = JSON.parse(data);
-        const delta = parsed?.choices?.[0]?.delta?.content;
-        if (delta) result += delta;
+        if (parsed.sessionId) sessionId = parsed.sessionId;
       } catch {
-        // Skip malformed chunks
+        // Not JSON, might be raw sessionId
+        if (data && data !== "[DONE]") sessionId = data;
       }
       currentEvent = "";
+      continue;
     }
+
+    // Content delta
+    try {
+      const parsed = JSON.parse(data);
+      const delta = parsed?.choices?.[0]?.delta?.content;
+      if (delta) result += delta;
+    } catch {
+      // Skip malformed chunks
+    }
+    currentEvent = "";
   }
 
   if (!result) {
