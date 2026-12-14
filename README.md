@@ -131,6 +131,35 @@ SecondMe 访问令牌加密保存在 Vercel Runtime Cache，最长两小时。�
 | `done` | 谈判结束 |
 | `error` | 错误信息 |
 
+## 作者与引用
+
+博弈圆桌由 **Calder（罗林 / Lin Luo）**开发与维护，专注 AI Agent 工程与实证评测。
+
+- 个人主页与技术博客：[https://calderbuild.github.io/](https://calderbuild.github.io/)
+- GitHub：[@calderbuild](https://github.com/calderbuild)
+- X：[@CalderBuild](https://x.com/CalderBuild)
+- LinkedIn：[Lin Luo](https://www.linkedin.com/in/lin-luo-2bb268454/)
+- 邮箱：johnrobertdestiny@gmail.com
+
+如需在论文或技术报告中引用本项目，可通过仓库右侧 Cite this repository（`CITATION.cff`）导出，或使用以下 BibTeX：
+
+```bibtex
+@software{luo_negotiation_arena_2026,
+  author = {Luo, Lin},
+  title  = {Negotiation Arena: Agent-to-Agent Negotiation Workspace},
+  year   = {2026},
+  url    = {https://github.com/calderbuild/negotiation-arena}
+}
+```
+
+## Calder 的其他开源项目与研究
+
+- [MeetSpot](https://github.com/calderbuild/MeetSpot)：多人会面公平选址 AI Agent，结合几何中心算法与 LLM 约束解析。
+- [VibeDoc](https://github.com/calderbuild/VibeDoc)：将模糊产品想法转为 PRD、系统架构图与可执行 Coding Prompt 的开源 Agent。
+- [WeFinance](https://github.com/calderbuild/WeFinance)：基于 Vision LLM 的账单结构化抽取与个人理财建议 Agent。
+- [AgentCut](https://github.com/calderbuild/agentcut)：六智能体 AI 视频生产流水线（FastAPI SSE + FFmpeg）。
+- [QualityAgent（IEEE IRAI 2026）](https://calderbuild.github.io/about/#research)与 [Who Speaks for Whom?](https://calderbuild.github.io/blog/2026/12/12/who-speaks-for-whom-on-behalf-constraints/)：工业缺陷诊断多智能体论文与多方对话约束提取实证研究。
+
 ## 许可
 
 MIT
